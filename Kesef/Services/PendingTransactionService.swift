@@ -16,7 +16,8 @@ struct PendingTransactionService {
     /// נקרא מה-App Intent. amountText מגיע כטקסט מ-Shortcuts (למשל "₪45.90").
     /// markAutomationRun=false לבדיקה מתוך האפליקציה — כדי לא להציג את האוטומציה כפעילה לפני שרצה באמת מ-Shortcuts.
     func ingestApplePay(amountText: String?, merchant: String?, cardLabel: String?, details: String? = nil,
-                        externalID: String? = nil, markAutomationRun: Bool = true) throws -> IngestResult {
+                        externalID: String? = nil, markAutomationRun: Bool = true,
+                        entryID: UUID? = nil, receivedAt: Date? = nil) throws -> IngestResult {
         let ledger = Ledger(context: context)
         // אם כל קלט הקיצור הוכנס בטעות לשדה הסכום (יש בו אותיות) — מתייחסים אליו כ"פרטי עסקה"
         var details = details
@@ -33,7 +34,7 @@ struct PendingTransactionService {
         }
         let cleanMerchant = nonEmpty(merchant) ?? fromText?.merchant
         let cleanCard = nonEmpty(cardLabel) ?? fromText?.card
-        let received = now()
+        let received = receivedAt ?? now()
 
         let incoming = IncomingPurchase(amount: amount, merchant: cleanMerchant, cardLabel: cleanCard,
                                         externalID: externalID, receivedAt: received)
@@ -50,6 +51,7 @@ struct PendingTransactionService {
         let scope = AppSettings.defaultApplePayScope
         let entry = Entry(kind: .expense, status: .pendingReview, amount: amount ?? .zero, date: received,
                           title: cleanMerchant ?? "", scope: scope, source: .applePayShortcut)
+        if let entryID { entry.id = entryID }
         entry.createdAt = received
         entry.updatedAt = received
         entry.paymentMethod = .applePay

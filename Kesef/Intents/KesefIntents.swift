@@ -1,4 +1,5 @@
 import AppIntents
+import UIKit
 import Foundation
 import SwiftData
 
@@ -38,27 +39,27 @@ struct LogApplePayPurchaseIntent: AppIntent {
         d.set("סכום: \(amount ?? "—") · בית עסק: \(merchant ?? "—") · כרטיס: \(card ?? "—") · פרטים: \(details.map { String($0.prefix(80)) } ?? "—")",
               forKey: IntentDiagnostics.inputKey)
         d.removeObject(forKey: IntentDiagnostics.errorKey)
-        do {
+
+        // 1. שומרים בתור (בלי לגעת במסד הנתונים — עובד גם כשהאייפון נעול)
+        let capture = CaptureQueue.Capture(id: UUID(), amountText: amount, merchant: merchant, card: card,
+                                           details: details, receivedAt: .now)
+        CaptureQueue.enqueue(capture)
+
+        // 2. התראה עם הסכום בלבד (מחושב מהטקסט, בלי מסד נתונים)
+        var amountMoney = amount.flatMap(AmountParser.parse)?.absolute
+        if amountMoney?.isPositive != true, let det = details ?? amount { amountMoney = WalletTextParser.parse(det).amount }
+        let hasAmount = amountMoney?.isPositive == true
+        await NotificationService.notifyPendingPurchase(entryID: capture.id, merchant: merchant ?? "",
+                                                        amount: hasAmount ? amountMoney : nil,
+                                                        needsDetails: !hasAmount, possibleDuplicate: false)
+
+        // 3. אם המכשיר פתוח — מעבירים מיד למסד הנתונים (אחרת זה יקרה בפתיחה הבאה / בלחיצה על ההתראה)
+        if UIApplication.shared.isProtectedDataAvailable {
             let context = Persistence.shared.mainContext
-            let service = PendingTransactionService(context: context)
-            let result = try service.ingestApplePay(amountText: amount, merchant: merchant, cardLabel: card, details: details)
-            switch result {
-            case .duplicateIgnored:
-                return .result(dialog: "הרכישה כבר נרשמה — לא נוצרה כפילות.")
-            case let .created(id, needsDetails, possibleDuplicate):
-                let entry = Ledger(context: context).entry(id: id)
-                await NotificationService.notifyPendingPurchase(entryID: id, merchant: entry?.title ?? "",
-                                                                amount: entry.flatMap { $0.amount.isPositive ? $0.amount : nil },
-                                                                needsDetails: needsDetails, possibleDuplicate: possibleDuplicate)
-                await NotificationService.updateBadge(context: context)
-                if needsDetails { return .result(dialog: "נוצרה עסקה ממתינה — חסרים פרטים להשלמה באפליקציה.") }
-                return .result(dialog: "נרשמה רכישה ממתינה לאישור.")
-            }
-        } catch {
-            // לא זורקים שגיאה ל-Shortcuts (ההודעה שם כללית וחסרת מידע) — שומרים אותה ומציגים במסך האוטומציות
-            d.set(error.localizedDescription, forKey: IntentDiagnostics.errorKey)
-            return .result(dialog: "הרישום נכשל: \(error.localizedDescription)")
+            CaptureQueue.importPending(context: context)
+            await NotificationService.updateBadge(context: context)
         }
+        return .result(dialog: hasAmount ? "נרשמה רכישה ממתינה לאישור." : "נרשמה רכישה — חסר סכום, להשלמה באפליקציה.")
     }
 }
 

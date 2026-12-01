@@ -74,6 +74,7 @@ struct KesefApp: App {
 enum AppLifecycle {
     static func refresh() async {
         let context = Persistence.shared.mainContext
+        CaptureQueue.importPending(context: context)
         _ = try? LedgerService(context: context).postDueRecurring()
         await NotificationService.updateBadge(context: context)
         await NotificationService.rescheduleBillReminders(context: context)
@@ -113,6 +114,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     @MainActor
     static func handle(entryID id: UUID, action: String) async {
         let context = Persistence.shared.mainContext
+        // הרכישה עשויה עדיין להיות בתור (נקלטה כשהאייפון היה נעול)
+        CaptureQueue.importPending(context: context)
         if action.hasPrefix(NotificationService.quickPrefix),
            let choice = PendingTransactionService.QuickChoice(rawValue: String(action.dropFirst(NotificationService.quickPrefix.count))),
            let entry = Ledger(context: context).entry(id: id), entry.status == .pendingReview {

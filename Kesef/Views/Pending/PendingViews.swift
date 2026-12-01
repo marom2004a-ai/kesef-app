@@ -4,6 +4,7 @@ import SwiftData
 /// תיבת העסקאות הממתינות — עובדת גם אם ההתראה לא הגיעה.
 struct PendingInboxView: View {
     @Environment(AppRouter.self) private var router
+    @Environment(\.modelContext) private var context
     @Query(filter: #Predicate<Entry> { $0.statusRaw == "pendingReview" }, sort: \Entry.date, order: .reverse)
     private var pending: [Entry]
     @Query private var categories: [Category]
@@ -59,7 +60,10 @@ struct PendingInboxView: View {
             }
         }
         .onChange(of: router.reviewEntryID) { _, id in openFromRouter(id) }
-        .onAppear { openFromRouter(router.reviewEntryID) }
+        .onAppear {
+            CaptureQueue.importPending(context: context)
+            openFromRouter(router.reviewEntryID)
+        }
     }
 
     private func openFromRouter(_ id: UUID?) {
