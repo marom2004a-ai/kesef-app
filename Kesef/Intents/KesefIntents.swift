@@ -59,7 +59,8 @@ struct LogApplePayPurchaseIntent: AppIntent {
             CaptureQueue.importPending(context: context)
             await NotificationService.updateBadge(context: context)
         }
-        return .result(dialog: hasAmount ? "נרשמה רכישה ממתינה לאישור." : "נרשמה רכישה — חסר סכום, להשלמה באפליקציה.")
+        if hasAmount { return .result(dialog: "נרשמה רכישה ממתינה לאישור.") }
+        return .result(dialog: "נרשמה רכישה — חסר סכום, להשלמה באפליקציה.")
     }
 }
 
