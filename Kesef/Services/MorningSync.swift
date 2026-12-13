@@ -139,6 +139,7 @@ final class MorningSync {
             if cancelled && e.status != .cancelled { e.status = .cancelled; e.updatedAt = .now }
         }
     }
+}
 
 /// עזרים לקבצים שמורים ב-morning
 enum ExpenseFiles {
