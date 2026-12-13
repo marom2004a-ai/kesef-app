@@ -186,7 +186,8 @@ final class MorningService {
 extension MorningService {
     /// POST/GET מאומת שמחזיר JSON
     static func requestJSON(_ path: String, method: String = "POST", body: [String: Any]? = nil,
-                            env: Environment = environment) async throws -> Any {
+                            env envArg: Environment? = nil) async throws -> Any {
+        let env = envArg ?? environment
         guard env != .demo else { throw MorningError.notConfigured }
         let token = try await accessTokenPublic(env)
         var req = URLRequest(url: env.apiBase.appendingPathComponent(path))
@@ -206,7 +207,8 @@ extension MorningService {
     }
 
     /// מעלה צילום קבלה ל-morning. morning סורקת אותו ויוצרת "טיוטת הוצאה" שמחכה לאישור.
-    static func uploadExpensePhoto(_ jpeg: Data, env: Environment = environment) async throws {
+    static func uploadExpensePhoto(_ jpeg: Data, env envArg: Environment? = nil) async throws {
+        let env = envArg ?? environment
         guard env != .demo else { throw MorningError.notConfigured }
         let token = try await accessTokenPublic(env)
         // שלב 1: כתובת העלאה חתומה (תקפה 60 שניות)

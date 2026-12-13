@@ -5,8 +5,7 @@ import Observation
 
 /// סנכרון עם morning — המקור המשותף לשני השותפים.
 /// • קבלות וחשבוניות שהופקו (מכל טלפון או מהאתר) נכנסות כהכנסות.
-/// • הוצאות שאושרו ב-morning נכנסות כהוצאות, עם קישור לצילום.
-/// • צילומי הוצאה שנשלחו ועוד לא אושרו מוצגים כ"ממתינות לאישור ב-morning".
+/// הוצאות לא עוברות דרך morning — האפליקציה מחשבת אותן מהצילומים.
 /// נתונים נכנסים לספרים רק במצב אמיתי (Production) — מסמכי ניסיון לא נספרים.
 @Observable
 @MainActor
@@ -16,25 +15,6 @@ final class MorningSync {
     enum State: Equatable { case idle, syncing, done(Date), failed(String), off(String) }
 
     var state: State = .idle
-    /// טיוטות הוצאה שמחכות לאישור ב-morning (צילומים שנשלחו)
-    var drafts: [ExpenseDraft] = []
-
-    struct ExpenseDraft: Identifiable, Hashable {
-        var id: String
-        var supplier: String
-        var amount: Money?
-        var date: String
-        var status: Int
-        var url: URL?
-        var statusLabel: String {
-            switch status {
-            case 50: return "הסריקה נכשלה"
-            case 200: return "נדחתה"
-            default: return "ממתינה לאישור"
-            }
-        }
-    }
-
     static let lastSyncKey = "morningLastSync"
 
     static func syncIfStale() async {
@@ -53,17 +33,14 @@ final class MorningSync {
         guard state != .syncing else { return }
         state = .syncing
         do {
-            // טיוטות הוצאה — בכל סביבה (זה רק תצוגה)
-            drafts = try await Self.fetchDrafts(env: env)
             if env == .production {
                 let context = Persistence.shared.mainContext
                 try await Self.importDocuments(context: context)
-                try await Self.importExpenses(context: context)
                 try context.save()
             }
             let now = Date()
             UserDefaults.standard.set(now.timeIntervalSinceReferenceDate, forKey: Self.lastSyncKey)
-            state = env == .production ? .done(now) : .off("מצב ניסיון — רק תצוגה, לא נכנס לספרים")
+            state = env == .production ? .done(now) : .off("מצב ניסיון — לא מסנכרן לספרים")
         } catch {
             state = .failed(error.localizedDescription)
         }
@@ -98,7 +75,7 @@ final class MorningSync {
         return cal.date(year: year, month: 1, day: 1)
     }
 
-    private static func pages(_ path: String, body: [String: Any], env: MorningService.Environment = MorningService.environment) async throws -> [[String: Any]] {
+    private static func pages(_ path: String, body: [String: Any], env: MorningService.Environment? = nil) async throws -> [[String: Any]] {
         var all: [[String: Any]] = []
         var page = 1
         while page <= 30 {
@@ -162,66 +139,6 @@ final class MorningSync {
             if cancelled && e.status != .cancelled { e.status = .cancelled; e.updatedAt = .now }
         }
     }
-
-    // MARK: הוצאות שאושרו ב-morning → הוצאות
-
-    private static func importExpenses(context: ModelContext) async throws {
-        let cal = FinanceCalendar.israel
-        let items = try await pages("expenses/search", body: ["fromDate": iso(syncStart), "toDate": iso(cal.startOfMonth(.now))])
-        let ledger = Ledger(context: context)
-        let existing = Dictionary(ledger.entries().compactMap { e in e.externalRef.map { ($0, e) } }, uniquingKeysWith: { a, _ in a })
-        let cats = ledger.categories().filter { $0.scope == .business && !$0.isIncome }
-        for x in items {
-            guard let id = x["id"] as? String else { continue }
-            let ref = "morningExpense:\(id)"
-            let status = x["status"] as? Int ?? 0
-            let amount = money(x["amountLocal"]) ?? money(x["amount"]) ?? .zero
-            let vat = money(x["vat"]) ?? .zero
-            let date = parseDay(x["date"] as? String) ?? .now
-            let supplier = (x["supplier"] as? [String: Any])?["name"] as? String ?? ""
-            let classification = (x["accountingClassification"] as? [String: Any])?["title"] as? String ?? ""
-            let desc = x["description"] as? String ?? ""
-            let url = x["url"] as? String
-            let deleted = status == 100
-
-            let e: Entry
-            if let found = existing[ref] {
-                e = found
-            } else {
-                guard !deleted, amount.isPositive else { continue }
-                let title = supplier.isEmpty ? (desc.isEmpty ? "הוצאה" : desc) : supplier
-                e = Entry(kind: .expense, status: .confirmed, amount: amount, date: date, title: title, scope: .business, source: .manual)
-                e.confirmedAt = .now
-                e.categoryID = cats.first { !classification.isEmpty && (classification.contains($0.name) || $0.name.contains(classification)) }?.id
-                e.accountID = ledger.accounts().first { $0.kind == .businessBank }?.id
-                e.externalRef = ref
-                context.insert(e)
-            }
-            e.amount = amount
-            e.vatMinor = vat.minorUnits
-            e.date = date
-            e.remoteFileURL = url
-            if deleted && e.status != .cancelled { e.status = .cancelled; e.updatedAt = .now }
-        }
-    }
-
-    // MARK: טיוטות (צילומים שנשלחו ועוד לא אושרו)
-
-    private static func fetchDrafts(env: MorningService.Environment) async throws -> [ExpenseDraft] {
-        let from = FinanceCalendar.israel.addDays(-120, to: .now)
-        let items = try await pages("expenses/drafts/search", body: ["fromDate": iso(from), "toDate": iso(.now)], env: env)
-        return items.compactMap { d in
-            guard let id = d["id"] as? String else { return nil }
-            let status = d["status"] as? Int ?? 10
-            let exp = d["expense"] as? [String: Any]
-            let supplier = (exp?["supplier"] as? [String: Any])?["name"] as? String ?? ""
-            return ExpenseDraft(id: id, supplier: supplier, amount: money(exp?["amount"]),
-                                date: (exp?["date"] as? String).map { String($0.prefix(10)) } ?? "",
-                                status: status, url: (d["url"] as? String).flatMap(URL.init(string:)))
-        }
-        .filter { $0.status != 200 }
-    }
-}
 
 /// עזרים לקבצים שמורים ב-morning
 enum ExpenseFiles {
