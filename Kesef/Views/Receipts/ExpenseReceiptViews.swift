@@ -28,6 +28,15 @@ struct ExpenseReceiptCaptureView: View {
     @State private var reading = false
     @State private var ocrVAT: Money?
     @State private var recognized = false
+    @State private var amountText = ""
+    @State private var title = ""
+    @State private var date = Date.now
+    @State private var categoryID: UUID?
+    @State private var accountID: UUID?
+    @State private var paymentMethod: PaymentMethod = .creditCard
+    @State private var selectedExisting: UUID?
+    @State private var error: String?
+
     private var canScan: Bool { VNDocumentCameraViewController.isSupported || UIImagePickerController.isSourceTypeAvailable(.camera) }
 
     /// הוצאות עסקיות מ-60 הימים האחרונים שעוד אין להן צילום
