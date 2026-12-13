@@ -1,20 +1,19 @@
 import SwiftUI
 import Observation
 
-/// הלשוניות: בית, קבלות ודוחות, תזרים וחיסכון, עוד.
-/// תנועות וממתינות נגישות מהבית ומ"עוד"; הממתינות נפתחות כחלון.
+/// הלשוניות של האפליקציה העסקית: בית, קבלות, הוצאות, דוחות, עוד.
 enum AppTab: Hashable {
-    case home, receipts, flow, more
+    case home, receipts, expenses, reports, more
 }
 
-/// ניווט גלובלי: פתיחת עסקה ממתינה מהתראה / מ-App Intent
+/// ניווט גלובלי: פתיחת תשלום נכנס מהתראה / מ-App Intent, ופתיחת "קבלה ללקוח" / "צילום הוצאה" מכל מקום
 @Observable
 @MainActor
 final class AppRouter {
     static let shared = AppRouter()
 
     var selectedTab: AppTab = .home
-    /// עסקה ממתינה לפתוח במסך האישור
+    /// תשלום נכנס לפתוח במסך האישור
     var reviewEntryID: UUID?
     var showQuickAdd: QuickAddKind?
     var showPending = false
@@ -25,6 +24,7 @@ final class AppRouter {
     }
 }
 
+/// income = הכנסה + קבלה ללקוח; expense = צילום הוצאה
 enum QuickAddKind: String, Identifiable {
     case expense, income
     var id: String { rawValue }

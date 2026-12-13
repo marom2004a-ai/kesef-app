@@ -29,12 +29,15 @@ struct RootView: View {
                 NavigationStack { HomeView() }
                     .tabItem { Label("בית", systemImage: "house.fill") }
                     .tag(AppTab.home)
-                NavigationStack { ReceiptsHubView() }
-                    .tabItem { Label("קבלות ודוחות", systemImage: "doc.text.fill") }
+                NavigationStack { ReceiptsListView() }
+                    .tabItem { Label("קבלות", systemImage: "doc.text.fill") }
                     .tag(AppTab.receipts)
-                NavigationStack { ForecastView() }
-                    .tabItem { Label("תזרים וחיסכון", systemImage: "chart.line.uptrend.xyaxis") }
-                    .tag(AppTab.flow)
+                NavigationStack { ExpenseReceiptsListView() }
+                    .tabItem { Label("הוצאות", systemImage: "camera.fill") }
+                    .tag(AppTab.expenses)
+                NavigationStack { ReceiptsHubView() }
+                    .tabItem { Label("דוחות ומע״מ", systemImage: "chart.bar.doc.horizontal.fill") }
+                    .tag(AppTab.reports)
                 NavigationStack { MoreView() }
                     .tabItem { Label("עוד", systemImage: "square.grid.2x2.fill") }
                     .badge(pending.count)
@@ -42,12 +45,7 @@ struct RootView: View {
             }
             .sheet(item: $router.showQuickAdd) { kind in
                 NavigationStack {
-                    // הכנסה בעסק = הכנסה + קבלה; באישי = "הכנסה מהעסק"
-                    if kind == .income && UserDefaults.standard.string(forKey: "homeSpace") != Scope.personal.rawValue {
-                        BusinessIncomeView()
-                    } else {
-                        QuickEntryView(kind: kind == .income ? .income : .expense)
-                    }
+                    if kind == .income { BusinessIncomeView() } else { ExpenseReceiptCaptureView() }
                 }
             }
             .sheet(isPresented: $router.showPending) {

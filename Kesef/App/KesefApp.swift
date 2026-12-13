@@ -74,12 +74,10 @@ struct KesefApp: App {
 enum AppLifecycle {
     static func refresh() async {
         let context = Persistence.shared.mainContext
-        CaptureQueue.importPending(context: context)
         _ = try? LedgerService(context: context).postDueRecurring()
         await NotificationService.updateBadge(context: context)
         await NotificationService.rescheduleBillReminders(context: context)
         await NotificationService.checkBudgets(context: context)
-        await NotificationService.scheduleDrawReminder(context: context)
     }
 }
 
@@ -99,42 +97,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     // לחיצה על התראה או על פעולה בה
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
-        if info["action"] as? String == "draw" {
-            await MainActor.run {
-                UserDefaults.standard.set(Scope.personal.rawValue, forKey: "homeSpace")
-                AppRouter.shared.selectedTab = .home
-                AppRouter.shared.showQuickAdd = .income
-            }
-            return
-        }
         guard let idString = info["entryID"] as? String, let id = UUID(uuidString: idString) else { return }
         await Self.handle(entryID: id, action: response.actionIdentifier)
     }
 
     @MainActor
     static func handle(entryID id: UUID, action: String) async {
-        let context = Persistence.shared.mainContext
-        // הרכישה עשויה עדיין להיות בתור (נקלטה כשהאייפון היה נעול)
-        CaptureQueue.importPending(context: context)
-        if action.hasPrefix(NotificationService.quickPrefix),
-           let choice = PendingTransactionService.QuickChoice(rawValue: String(action.dropFirst(NotificationService.quickPrefix.count))),
-           let entry = Ledger(context: context).entry(id: id), entry.status == .pendingReview {
-            let ok = (try? PendingTransactionService(context: context).quickConfirm(entry, choice: choice)) ?? false
-            if !ok { AppRouter.shared.openPending(id) }
-        } else if action == NotificationService.businessAction,
-                  let entry = Ledger(context: context).entry(id: id), entry.status == .pendingReview {
-            // עסקי: מסמנים כעסקית ופותחים את המסך — שם בוחרים קטגוריה וסורקים קבלה
-            entry.scope = .business
-            try? context.save()
-            AppRouter.shared.openPending(id)
-        } else if action == NotificationService.confirmPersonalAction,
-           let entry = Ledger(context: context).entry(id: id), entry.status == .pendingReview {
-            let ok = (try? PendingTransactionService(context: context).quickConfirm(entry)) ?? false
-            if !ok { AppRouter.shared.openPending(id) }
-        } else {
-            AppRouter.shared.openPending(id)
-        }
-        await NotificationService.updateBadge(context: context)
+        // תשלום נכנס — פותחים את מסך האישור והפקת הקבלה
+        AppRouter.shared.openPending(id)
+        await NotificationService.updateBadge(context: Persistence.shared.mainContext)
     }
 }
 

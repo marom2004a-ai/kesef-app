@@ -28,7 +28,7 @@ struct RecurringListView: View {
                                actionTitle: "הוספת חיוב קבוע") { creating = true }
                     .listRowBackground(Color.clear)
             }
-            ForEach([Scope.personal, Scope.business]) { scope in
+            ForEach([Scope.business]) { scope in
                 let items = rules.filter { $0.scope == scope }
                 if !items.isEmpty {
                     Section(scope == .personal ? "אישי" : "עסקי") {
@@ -95,7 +95,7 @@ struct RecurringEditorView: View {
     @State private var startDate = Date.now
     @State private var hasEnd = false
     @State private var endDate = FinanceCalendar.israel.addMonths(12, to: .now)
-    @State private var scope: Scope = .personal
+    @State private var scope: Scope = .business
     @State private var categoryID: UUID?
     @State private var accountID: UUID?
     @State private var paymentMethod: PaymentMethod = .standingOrder
@@ -131,7 +131,7 @@ struct RecurringEditorView: View {
                 Toggle("מושהה", isOn: $isPaused)
             }
             Section("סיווג ותשלום") {
-                ScopePicker(selection: $scope, personalTitle: "אישי", businessTitle: "עסקי")
+                EmptyView()
                 CategoryChips(selection: $categoryID, scope: scope, isIncome: kind == .income)
                 AccountPicker(title: "חשבון תשלום", selection: $accountID)
                 if kind == .expense {

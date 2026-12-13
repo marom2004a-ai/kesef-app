@@ -6,3 +6,4 @@ DerivedData/
 *.xcuserstate
 install/
 *.ipa
+sideloadly*.log

@@ -15,12 +15,22 @@ struct ExpenseReceiptCaptureView: View {
     /// אם נפתח מהוצאה מסוימת — הצילום יצורף אליה
     var attachTo: Entry?
 
-    enum Mode: String, CaseIterable, Identifiable { case new = "הוצאה חדשה", existing = "צירוף להוצאה קיימת"; var id: String { rawValue } }
+    enum Mode: String, CaseIterable, Identifiable {
+        case morning = "שליחה ל-morning", new = "רישום ידני", existing = "צירוף לקיימת"
+        var id: String { rawValue }
+    }
 
     @State private var image: Data?
     @State private var showScanner = false
     @State private var photoItem: PhotosPickerItem?
     @State private var mode: Mode = .new
+    @State private var sending = false
+    @State private var autoScanned = false
+    private var morningConnected: Bool {
+        let env = MorningService.environment
+        return env != .demo && MorningService.isConfigured(env)
+    }
+    private var modes: [Mode] { morningConnected ? Mode.allCases : [.new, .existing] }
     @State private var amountText = ""
     @State private var title = ""
     @State private var date = Date.now
@@ -67,17 +77,24 @@ struct ExpenseReceiptCaptureView: View {
                 }
             } else {
                 Section {
-                    Picker("סוג", selection: $mode) { ForEach(Mode.allCases) { Text($0.rawValue).tag($0) } }
+                    Picker("סוג", selection: $mode) { ForEach(modes) { Text($0.rawValue).tag($0) } }
                         .pickerStyle(.segmented)
                 }
-                if mode == .new { newExpenseFields } else { existingPicker }
+                switch mode {
+                case .morning: morningSection
+                case .new: newExpenseFields
+                case .existing: existingPicker
+                }
             }
         }
         .navigationTitle("קבלת הוצאה לעסק")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("ביטול") { dismiss() } }
-            ToolbarItem(placement: .confirmationAction) { Button("שמירה") { save() }.fontWeight(.semibold).disabled(!canSave) }
+            ToolbarItem(placement: .confirmationAction) {
+                if sending { ProgressView() }
+                else { Button(mode == .morning && attachTo == nil ? "שליחה" : "שמירה") { save() }.fontWeight(.semibold).disabled(!canSave) }
+            }
         }
         .fullScreenCover(isPresented: $showScanner) {
             ReceiptScanner { data in image = data }.ignoresSafeArea()
@@ -88,6 +105,24 @@ struct ExpenseReceiptCaptureView: View {
         .onAppear {
             if accountID == nil {
                 accountID = Ledger(context: context).accounts().first { $0.kind == .businessBank }?.id
+            }
+            if morningConnected && attachTo == nil { mode = .morning }
+            // חוסך לחיצה: פותחים ישר את המצלמה
+            if !autoScanned && image == nil && attachTo == nil && canScan {
+                autoScanned = true
+                showScanner = true
+            }
+        }
+    }
+
+    private var morningSection: some View {
+        Section {
+            Label("רק מצלמים ושולחים", systemImage: "sparkles").font(.headline)
+            Text("morning קוראת מהצילום את הסכום, הספק והמע״מ. ההוצאה נכנסת לדוחות ולמע״מ אחרי שמאשרים אותה ב-morning — אצלך, אצל \(AppSettings.partner.name) או אצל רואה החשבון.")
+                .font(.subheadline).foregroundStyle(Theme.mutedText)
+            if MorningService.environment == .sandbox {
+                Label("מצב ניסיון — הצילום יישלח לסביבת הניסיון של morning", systemImage: "testtube.2")
+                    .font(.caption).foregroundStyle(Theme.warning)
             }
         }
     }
@@ -147,6 +182,7 @@ struct ExpenseReceiptCaptureView: View {
         guard image != nil else { return false }
         if attachTo != nil { return true }
         switch mode {
+        case .morning: return true
         case .existing: return selectedExisting != nil
         case .new:
             guard let a = AmountParser.parse(amountText)?.absolute, a.isPositive else { return false }
@@ -156,6 +192,22 @@ struct ExpenseReceiptCaptureView: View {
 
     private func save() {
         guard let image else { error = "צריך קודם לצלם את הקבלה."; return }
+        if attachTo == nil && mode == .morning {
+            sending = true
+            error = nil
+            Task {
+                do {
+                    try await MorningService.uploadExpensePhoto(image)
+                    Celebrations.shared.celebrate("sent-\(UUID().uuidString)", message: "הקבלה נשלחה ל-morning 📨")
+                    Task { await MorningSync.syncNow() }
+                    dismiss()
+                } catch {
+                    self.error = "השליחה נכשלה: \(error.localizedDescription)"
+                }
+                sending = false
+            }
+            return
+        }
         do {
             if let target = attachTo ?? (mode == .existing ? candidates.first { $0.id == selectedExisting } : nil) {
                 target.receiptImage = image
@@ -239,6 +291,7 @@ struct ExpenseReceiptsListView: View {
     @State private var attachTo: Entry?
     @State private var viewing: Entry?
     @State private var search = ""
+    @State private var sync = MorningSync.shared
 
     private let cal = FinanceCalendar.israel
 
@@ -247,8 +300,8 @@ struct ExpenseReceiptsListView: View {
         let current = VatEngine.period(containing: .now, settings: settings, calendar: cal)
         let active = expenses.filter { $0.status == .confirmed }
         let q = search.trimmingCharacters(in: .whitespaces)
-        let withPhoto = active.filter { $0.receiptImage != nil && (q.isEmpty || $0.title.localizedCaseInsensitiveContains(q)) }
-        let missing = active.filter { $0.receiptImage == nil && current.contains($0.date) }
+        let withPhoto = active.filter { ($0.receiptImage != nil || ExpenseFiles.hasRemoteFile($0)) && (q.isEmpty || $0.title.localizedCaseInsensitiveContains(q)) }
+        let missing = active.filter { $0.receiptImage == nil && !ExpenseFiles.hasRemoteFile($0) && current.contains($0.date) }
         let groups = Dictionary(grouping: withPhoto) { VatEngine.period(containing: $0.date, settings: settings, calendar: cal).lowerBound }
             .sorted { $0.key > $1.key }
 
@@ -257,6 +310,25 @@ struct ExpenseReceiptsListView: View {
                 Button { showCapture = true } label: {
                     Label("צילום קבלה חדשה", systemImage: "camera.fill").font(.headline)
                 }
+            }
+            if !sync.drafts.isEmpty && q.isEmpty {
+                Section {
+                    ForEach(sync.drafts) { d in
+                        HStack(spacing: 10) {
+                            Image(systemName: d.status == 50 ? "exclamationmark.triangle.fill" : "hourglass")
+                                .foregroundStyle(d.status == 50 ? Theme.expense : Theme.gold)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(d.supplier.isEmpty ? "קבלה שנשלחה" : d.supplier).lineLimit(1)
+                                Text([d.date, d.statusLabel].filter { !$0.isEmpty }.joined(separator: " · "))
+                                    .font(.caption).foregroundStyle(Theme.mutedText)
+                            }
+                            Spacer()
+                            if let a = d.amount { MoneyText(money: a, font: .subheadline.weight(.semibold)) }
+                            if let u = d.url { Link(destination: u) { Image(systemName: "photo") } }
+                        }
+                    }
+                } header: { Text("נשלחו ל-morning — ממתינות לאישור (\(sync.drafts.count))") }
+                  footer: { Text("אחרי אישור ב-morning הן נכנסות כאן לרשימה, לדוחות ולמע״מ — אצל שני השותפים.") }
             }
             if !missing.isEmpty && q.isEmpty {
                 Section {
@@ -292,6 +364,8 @@ struct ExpenseReceiptsListView: View {
             }
         }
         .searchable(text: $search, prompt: "חיפוש לפי בית עסק")
+        .refreshable { await MorningSync.syncNow() }
+        .task { await MorningSync.syncIfStale() }
         .navigationTitle("קבלות ההוצאות")
         .kesefScreen()
         .sheet(isPresented: $showCapture) { NavigationStack { ExpenseReceiptCaptureView() } }
@@ -342,6 +416,12 @@ struct ExpenseReceiptDetailView: View {
                 if let data = entry.receiptImage, let ui = UIImage(data: data) {
                     Image(uiImage: ui).resizable().scaledToFit()
                         .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+                if let link = entry.remoteFileURL.flatMap(URL.init(string:)) {
+                    Link(destination: link) {
+                        Label("פתיחת הקבלה ב-morning", systemImage: "doc.richtext").frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.bordered)
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     Text(entry.title.isEmpty ? "הוצאה" : entry.title).font(.title3.bold())

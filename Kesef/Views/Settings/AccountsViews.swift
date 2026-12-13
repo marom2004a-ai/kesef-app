@@ -59,7 +59,7 @@ struct AccountEditorView: View {
     let account: Account?
     @State private var name = ""
     @State private var kind: AccountKind = .bank
-    @State private var scope: Scope = .personal
+    @State private var scope: Scope = .business
     @State private var balanceText = ""
     @State private var negative = false
     @State private var billingDay = 10
@@ -75,7 +75,7 @@ struct AccountEditorView: View {
             Section {
                 TextField("שם (למשל: פועלים אישי, ישראכרט)", text: $name)
                 Picker("סוג", selection: $kind) { ForEach(AccountKind.allCases) { Text($0.label).tag($0) } }
-                ScopePicker(selection: $scope, personalTitle: "אישי", businessTitle: "עסקי")
+                EmptyView()
             }
             if account == nil {
                 Section {
@@ -138,7 +138,7 @@ struct AccountEditorView: View {
 struct CategoriesView: View {
     @Environment(\.modelContext) private var context
     @Query(sort: \Category.sortOrder) private var categories: [Category]
-    @State private var scope: Scope = .personal
+    @State private var scope: Scope = .business
     @State private var isIncome = false
     @State private var newName = ""
     @State private var parentForNew: UUID?
@@ -147,7 +147,7 @@ struct CategoriesView: View {
         let list = categories.filter { $0.scope == scope && $0.isIncome == isIncome && $0.parentID == nil }
         List {
             Section {
-                ScopePicker(selection: $scope, personalTitle: "אישי", businessTitle: "עסקי")
+                EmptyView()
                 Picker("", selection: $isIncome) { Text("הוצאות").tag(false); Text("הכנסות").tag(true) }.pickerStyle(.segmented)
             }
             Section("הוספה") {

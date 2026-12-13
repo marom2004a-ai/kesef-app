@@ -88,6 +88,8 @@ final class Entry {
     var importFingerprint: String?
     /// מע״מ מדויק מהדוח/החשבונית באגורות (nil = לפי שיעור המע״מ)
     var vatMinor: Int64?
+    /// קישור לקובץ ב-morning (המסמך שהופק / צילום ההוצאה)
+    var remoteFileURL: String?
     var createdAt: Date
     var updatedAt: Date
     var confirmedAt: Date?

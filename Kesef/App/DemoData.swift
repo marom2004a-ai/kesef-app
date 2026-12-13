@@ -15,15 +15,13 @@ enum DemoMode {
     }
 
     /// מסכים שמוצגים לבד (בלי סרגל הלשוניות)
-    static let standalone: Set<String> = ["recurring", "budgets", "reports", "savings", "accounts", "automation", "settings", "vat", "import", "advisor", "receipt", "receipts"]
+    static let standalone: Set<String> = ["recurring", "reports", "accounts", "automation", "settings", "vat", "import", "advisor", "receipt", "receipts"]
 
     @MainActor @ViewBuilder
     static func standaloneView(_ name: String) -> some View {
         switch name {
         case "recurring": RecurringListView()
-        case "budgets": BudgetsView()
         case "reports": ReportsView()
-        case "savings": SavingsView()
         case "accounts": AccountsView()
         case "automation": AutomationSetupView()
         case "vat": VatReportView()
@@ -40,13 +38,10 @@ enum DemoMode {
         switch screen {
         case "transactions": router.selectedTab = .more
         case "pending": router.showPending = true
-        case "review":
-            let raw = EntryStatus.pendingReview.rawValue
-            let pending = (try? context.fetch(FetchDescriptor<Entry>(predicate: #Predicate { $0.statusRaw == raw }))) ?? []
-            if let first = pending.first(where: { $0.source == .applePayShortcut }) { router.openPending(first.id) }
-        case "forecast": router.selectedTab = .flow
+        case "receipts-tab": router.selectedTab = .receipts
+        case "expenses": router.selectedTab = .expenses
+        case "reports-tab": router.selectedTab = .reports
         case "more": router.selectedTab = .more
-        case "expense": router.showQuickAdd = .expense
         case "income": router.showQuickAdd = .income
         default: router.selectedTab = .home
         }
@@ -150,11 +145,6 @@ enum DemoData {
 
         try? context.save()
 
-        // רכישת Apple Pay שממתינה לאישור — דרך אותו שירות שה-App Intent משתמש בו
-        _ = try? PendingTransactionService(context: context)
-            .ingestApplePay(amountText: "₪186.40", merchant: "סופר יוחננוף נהריה", cardLabel: "Visa ••4821", markAutomationRun: true)
-        _ = try? PendingTransactionService(context: context)
-            .ingestApplePay(amountText: "₪0.00", merchant: "", cardLabel: "Visa ••4821", markAutomationRun: false)
     }
 }
 #endif

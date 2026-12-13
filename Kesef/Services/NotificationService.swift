@@ -12,17 +12,8 @@ enum NotificationService {
 
     static var center: UNUserNotificationCenter { .current() }
 
-    /// פעולות מהירות: "QUICK_food" / "QUICK_shopping" / "QUICK_other" — אישור כהוצאה אישית בקטגוריה; "עסקי" פותח את האפליקציה
-    static let quickPrefix = "QUICK_"
-    static let businessAction = "BUSINESS"
-
     static func registerCategories() {
-        var actions: [UNNotificationAction] = PendingTransactionService.QuickChoice.allCases.map {
-            UNNotificationAction(identifier: quickPrefix + $0.rawValue, title: "\($0.emoji) \($0.title)", options: [.authenticationRequired])
-        }
-        actions.append(UNNotificationAction(identifier: businessAction, title: "💼 עסקי (עם קבלה)", options: [.foreground]))
-        let cat = UNNotificationCategory(identifier: pendingCategory, actions: actions, intentIdentifiers: [], options: [])
-        center.setNotificationCategories([cat])
+        center.setNotificationCategories([])
     }
 
     @discardableResult
@@ -32,20 +23,6 @@ enum NotificationService {
 
     static func authorizationStatus() async -> UNAuthorizationStatus {
         await center.notificationSettings().authorizationStatus
-    }
-
-    /// התראה על רכישה חדשה שממתינה לאישור. אם המשתמש לא אישר התראות — פשוט לא תוצג; העסקה עדיין בתיבת הממתינות.
-    static func notifyPendingPurchase(entryID: UUID, merchant: String, amount: Money?, needsDetails: Bool, possibleDuplicate: Bool) async {
-        let content = UNMutableNotificationContent()
-        // הסכום בכותרת — הדבר הראשון שרואים. החזקה על ההתראה פותחת: אוכל / קניות / אחר / עסקי
-        // רק הסכום — בלי שם בית עסק ובלי פרטים. החזקה על ההתראה: אוכל / קניות / אחר / עסקי
-        content.title = amount.map { MoneyFormat.string($0) } ?? "רכישה חדשה"
-        content.body = needsDetails ? "לחץ להשלמה" : "מה זה?"
-        content.sound = .default
-        content.userInfo = [entryIDKey: entryID.uuidString]
-        if !needsDetails { content.categoryIdentifier = pendingCategory }
-        let req = UNNotificationRequest(identifier: "pending-\(entryID.uuidString)", content: content, trigger: nil)
-        try? await center.add(req)
     }
 
     /// תשלום נכנס מלקוח — לחיצה פותחת אישור והפקת קבלה
@@ -98,32 +75,6 @@ enum NotificationService {
         for (_, r) in requests.prefix(50) {
             try? await center.add(r)
         }
-    }
-
-    static let drawActionKey = "action"
-
-    /// תזכורת חודשית להעברה לעצמי ("הכנסה מהעסק") ביום שנקבע, עם הסכום המוצע
-    static func scheduleDrawReminder(context: ModelContext, now: Date = .now) async {
-        center.removePendingNotificationRequests(withIdentifiers: ["draw-reminder"])
-        let d = UserDefaults.standard
-        guard d.bool(forKey: AppSettings.Key.drawReminderEnabled) else { return }
-        let cal = FinanceCalendar.israel
-        let ledger = Ledger(context: context)
-        let fire = OwnerDrawPlanner.nextReminder(after: now, drawDay: max(1, min(28, d.integer(forKey: AppSettings.Key.drawDay))), calendar: cal)
-        // ההצעה מחושבת לפי מועד התזכורת (רווח החודש שלפניו)
-        let s = OwnerDrawPlanner.suggestion(entries: ledger.entries().map(\.snapshot), now: fire, vat: AppSettings.vat,
-                                            deductibleBP: Dictionary(uniqueKeysWithValues: ledger.categories().map { ($0.id, $0.vatDeductibleBP) }),
-                                            partnerShareBP: AppSettings.partner.shareBasisPoints, calendar: cal)
-        let content = UNMutableNotificationContent()
-        content.title = "היום מעבירים לעצמך 💸"
-        content.body = s.myShare.isPositive
-            ? "החלק שלך מהרווח של \(Fmt.monthYear(s.profitMonth)): \(MoneyFormat.string(s.myShare)). לחץ לרישום."
-            : "הגיע היום להעברה החודשית מהעסק. לחץ לרישום."
-        content.sound = .default
-        content.userInfo = [drawActionKey: "draw"]
-        let comps = cal.calendar.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
-        try? await center.add(UNNotificationRequest(identifier: "draw-reminder", content: content,
-                                                    trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)))
     }
 
     /// התראת תקציב — פעם אחת לכל רמה בחודש

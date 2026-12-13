@@ -146,7 +146,7 @@ struct CSVImportView: View {
                 }
                 Section("יעד") {
                     AccountPicker(title: "החשבון / הכרטיס", selection: $accountID)
-                    ScopePicker(selection: $scope, personalTitle: "אישי", businessTitle: "עסקי")
+                    EmptyView()
                     Toggle("לייבא גם שורות שזוהו ככפולות", isOn: $includeDuplicates)
                 }
                 Section("תצוגה מקדימה — \(toImport.count) ייובאו מתוך \(preview.count)") {

@@ -109,22 +109,6 @@ enum Seed {
         add("פנסיון רגיל", .business, income: true, "house")
         add("שירותים נוספים", .business, income: true, "sparkles")
         add("הכנסה עסקית אחרת", .business, income: true, "plus.circle")
-        // הכנסות אישיות
-        add("הכנסה אישית", .personal, income: true, "person.crop.circle")
-        add("החזר / מתנה", .personal, income: true, "gift")
-        // הוצאות אישיות
-        add("מזון וסופר", .personal, "cart")
-        add("מסעדות וקפה", .personal, essential: false, "fork.knife")
-        add("קניות", .personal, essential: false, "bag")
-        add("תחבורה ודלק", .personal, "fuelpump")
-        add("בילויים", .personal, essential: false, "party.popper")
-        add("בריאות", .personal, "cross.case")
-        add("דיור ושכירות", .personal, "house.fill")
-        add("חשבונות הבית", .personal, "bolt")
-        add("ביטוחים", .personal, "shield")
-        add("מנויים", .personal, essential: false, "repeat")
-        add("הלוואות", .personal, "percent")
-        add("אחר אישי", .personal, "ellipsis.circle")
         // הוצאות עסקיות
         add("מזון לכלבים", .business, "pawprint")
         add("פרסום ושיווק", .business, "megaphone")

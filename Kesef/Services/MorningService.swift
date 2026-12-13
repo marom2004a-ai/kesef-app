@@ -25,6 +25,11 @@ final class MorningService {
             URL(string: self == .sandbox ? "https://sandbox.d.greeninvoice.co.il/api/v1"
                                          : "https://api.greeninvoice.co.il/api/v1")!
         }
+        /// שרת העלאת קבצים (קבלות הוצאה)
+        var uploadBase: URL {
+            URL(string: self == .sandbox ? "https://api.sandbox.d.greeninvoice.co.il"
+                                         : "https://api.morning.co")!
+        }
     }
 
     static let envKey = "morningEnvironment"
@@ -77,6 +82,9 @@ final class MorningService {
     private static var cachedToken: (env: Environment, token: String, expires: Date)?
     private static var demoCounter = 0
     static func resetForTests() { cachedToken = nil; demoCounter = 0 }
+
+    static func accessTokenPublic(_ env: Environment) async throws -> String { try await accessToken(env) }
+    static func sendPublic(_ req: URLRequest) async throws -> (Data, HTTPURLResponse) { try await send(req) }
 
     private static func accessToken(_ env: Environment) async throws -> String {
         if let c = cachedToken, c.env == env, c.expires.timeIntervalSinceNow > 60 { return c.token }
@@ -169,5 +177,73 @@ final class MorningService {
         context.insert(e)
         try context.save()
         return e
+    }
+}
+
+
+// MARK: - קריאה ושליחה כללית (סנכרון קבלות והוצאות, העלאת צילום הוצאה)
+
+extension MorningService {
+    /// POST/GET מאומת שמחזיר JSON
+    static func requestJSON(_ path: String, method: String = "POST", body: [String: Any]? = nil,
+                            env: Environment = environment) async throws -> Any {
+        guard env != .demo else { throw MorningError.notConfigured }
+        let token = try await accessTokenPublic(env)
+        var req = URLRequest(url: env.apiBase.appendingPathComponent(path))
+        req.httpMethod = method
+        req.timeoutInterval = 60
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let body { req.httpBody = try JSONSerialization.data(withJSONObject: body) }
+        let (data, resp) = try await sendPublic(req)
+        let json = try? JSONSerialization.jsonObject(with: data)
+        guard (200..<300).contains(resp.statusCode), let json else {
+            let dict = json as? [String: Any]
+            throw MorningError.api(dict?["errorCode"] as? Int ?? resp.statusCode,
+                                   dict?["errorMessage"] as? String ?? String(data: data.prefix(200), encoding: .utf8) ?? "")
+        }
+        return json
+    }
+
+    /// מעלה צילום קבלה ל-morning. morning סורקת אותו ויוצרת "טיוטת הוצאה" שמחכה לאישור.
+    static func uploadExpensePhoto(_ jpeg: Data, env: Environment = environment) async throws {
+        guard env != .demo else { throw MorningError.notConfigured }
+        let token = try await accessTokenPublic(env)
+        // שלב 1: כתובת העלאה חתומה (תקפה 60 שניות)
+        var comps = URLComponents(url: env.uploadBase.appendingPathComponent("file-upload/v1/url"), resolvingAgainstBaseURL: false)!
+        comps.queryItems = [URLQueryItem(name: "context", value: "expense"), URLQueryItem(name: "data", value: "{\"source\":5}")]
+        var req = URLRequest(url: comps.url!)
+        req.httpMethod = "GET"
+        req.timeoutInterval = 30
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, resp) = try await sendPublic(req)
+        guard (200..<300).contains(resp.statusCode),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let urlString = json["url"] as? String, let uploadURL = URL(string: urlString),
+              let fields = json["fields"] as? [String: Any] else {
+            throw MorningError.api(resp.statusCode, String(data: data.prefix(200), encoding: .utf8) ?? "")
+        }
+        // שלב 2: multipart ל-S3 — כל השדות כמו שהם, הקובץ אחרון
+        let boundary = "kesef-\(UUID().uuidString)"
+        var form = Data()
+        func add(_ s: String) { form.append(s.data(using: .utf8)!) }
+        let crlf = "\r\n"
+        for (k, v) in fields {
+            add("--\(boundary)" + crlf + "Content-Disposition: form-data; name=\"\(k)\"" + crlf + crlf + "\(v)" + crlf)
+        }
+        let filename = "receipt-\(Int(Date().timeIntervalSince1970)).jpg"
+        add("--\(boundary)" + crlf + "Content-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"" + crlf
+            + "Content-Type: image/jpeg" + crlf + crlf)
+        form.append(jpeg)
+        add(crlf + "--\(boundary)--" + crlf)
+        var up = URLRequest(url: uploadURL)
+        up.httpMethod = "POST"
+        up.timeoutInterval = 90
+        up.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        up.httpBody = form
+        let (upData, upResp) = try await sendPublic(up)
+        guard (200..<300).contains(upResp.statusCode) else {
+            throw MorningError.api(upResp.statusCode, String(data: upData.prefix(200), encoding: .utf8) ?? "")
+        }
     }
 }

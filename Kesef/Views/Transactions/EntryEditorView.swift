@@ -3,6 +3,17 @@ import SwiftData
 import PhotosUI
 
 /// הוספה ועריכה של הכנסה / הוצאה / העברה. מיועד להזנה תוך שניות: סכום ← שם ← קטגוריה ← שמירה.
+/// מילוי מראש של מסך התנועה המלא
+struct QuickPrefill {
+    var amountText: String
+    var title: String
+    var scope: Scope = .business
+    var categoryID: UUID?
+    var accountID: UUID?
+    var receipt: Data? = nil
+}
+
+/// עריכת תנועה של העסק (האפליקציה עסקית בלבד)
 struct EntryEditorView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -20,7 +31,7 @@ struct EntryEditorView: View {
     @State private var amountText = ""
     @State private var title = ""
     @State private var date = Date.now
-    @State private var scope: Scope = .personal
+    @State private var scope: Scope = .business
     @State private var categoryID: UUID?
     @State private var subcategoryID: UUID?
     @State private var accountID: UUID?
@@ -94,8 +105,6 @@ struct EntryEditorView: View {
 
             if kind.isProfitAndLoss {
                 Section("סיווג") {
-                    ScopePicker(selection: $scope, personalTitle: "אישי", businessTitle: "עסקי")
-                        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
                     CategoryChips(selection: $categoryID, scope: scope, isIncome: isIncomeLike && kind != .refund)
                         .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
                     SubcategoryPicker(parentID: categoryID, selection: $subcategoryID)
@@ -192,7 +201,7 @@ struct EntryEditorView: View {
             }
         }
         .onAppear(perform: load)
-        .onChange(of: kind) { _, k in if !allowedStatuses.contains(status) { status = .confirmed }; if k == .income { scope = .business } }
+        .onChange(of: kind) { _, _ in if !allowedStatuses.contains(status) { status = .confirmed } }
         .onChange(of: photoItem) { _, item in
             Task { if let data = try? await item?.loadTransferable(type: Data.self) { receipt = Self.compress(data) } }
         }
@@ -231,13 +240,9 @@ struct EntryEditorView: View {
 
     private func load() {
         guard let e = existing, title.isEmpty && amountText.isEmpty else {
-            if isNew && kind == .income { scope = .business }
-            // הוצאה חדשה מהמסך הראשי — לפי המרחב שפתוח (עסקי / אישי)
-            if isNew && kind == .expense && title.isEmpty && amountText.isEmpty && categoryID == nil {
-                scope = Scope(rawValue: UserDefaults.standard.string(forKey: "homeSpace") ?? "") ?? .personal
-            }
+            scope = .business
             if isNew, let p = prefill, title.isEmpty && amountText.isEmpty {
-                amountText = p.amountText; title = p.title; scope = p.scope; categoryID = p.categoryID
+                amountText = p.amountText; title = p.title; categoryID = p.categoryID
                 if let a = p.accountID { accountID = a }
                 if let r = p.receipt { receipt = r }
             }
@@ -272,7 +277,7 @@ struct EntryEditorView: View {
             }
             let e = existing ?? Entry(kind: kind, status: status, amount: amount, date: date, title: cleanTitle, scope: scope)
             e.kind = kind; e.amount = amount; e.title = cleanTitle; e.date = date
-            e.scope = kind.isProfitAndLoss ? scope : (accounts.first { $0.id == accountID }?.scope ?? .personal)
+            e.scope = .business
             e.categoryID = kind.isProfitAndLoss ? categoryID : nil
             e.subcategoryID = kind.isProfitAndLoss ? subcategoryID : nil
             e.accountID = accountID; e.toAccountID = (kind.needsDestinationAccount || kind == .partnerPayout) ? toAccountID : nil

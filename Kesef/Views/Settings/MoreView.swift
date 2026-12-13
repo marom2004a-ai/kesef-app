@@ -3,27 +3,28 @@ import SwiftData
 
 struct MoreView: View {
     @Query(filter: #Predicate<Entry> { $0.statusRaw == "pendingReview" }) private var pending: [Entry]
-    private var pendingCount: Int { pending.count }
 
     var body: some View {
         List {
             Section {
-                NavigationLink { TransactionsView() } label: { Label("כל התנועות", systemImage: "list.bullet.rectangle") }
+                NavigationLink { MorningSettingsView() } label: { Label("חיבור ל-morning", systemImage: "link") }
+                NavigationLink { ClientsView() } label: { Label("לקוחות", systemImage: "person.2.fill") }
                 NavigationLink { PendingInboxView() } label: {
-                    Label("ממתינות לאישור (Apple Pay)", systemImage: "tray.full.fill")
-                        .badge(pendingCount)
+                    Label("תשלומים שממתינים לאישור", systemImage: "tray.full.fill").badge(pending.count)
                 }
-                NavigationLink { AdvisorChatView() } label: { Label("היועצת — שאל איך לחסוך", systemImage: "sparkles") }
+                NavigationLink { TransactionsView() } label: { Label("כל התנועות", systemImage: "list.bullet.rectangle") }
+                NavigationLink { AdvisorChatView() } label: { Label("היועצת העסקית", systemImage: "sparkles") }
             }
-            Section("נתונים") {
-                NavigationLink { AccountsView() } label: { Label("חשבונות וכרטיסים", systemImage: "building.columns") }
+            Section("העסק") {
+                NavigationLink { PartnerSettingsView() } label: { Label("שותף וחלוקת רווחים", systemImage: "person.2") }
+                NavigationLink { RecurringListView() } label: { Label("הוצאות קבועות (שכירות, ביטוח…)", systemImage: "repeat") }
+                NavigationLink { AccountsView() } label: { Label("חשבון העסק", systemImage: "building.columns") }
                 NavigationLink { CategoriesView() } label: { Label("קטגוריות", systemImage: "tag") }
+            }
+            Section("נתונים והגדרות") {
                 NavigationLink { CSVImportView() } label: { Label("ייבוא דוח (Excel / CSV)", systemImage: "square.and.arrow.down") }
                 NavigationLink { BackupView() } label: { Label("גיבוי ושחזור", systemImage: "externaldrive") }
-            }
-            Section("הגדרות") {
-                NavigationLink { AutomationSetupView() } label: { Label("אוטומציות — Apple Pay וביט", systemImage: "wallet.pass") }
-                NavigationLink { PartnerSettingsView() } label: { Label("שותף וחלוקת רווחים", systemImage: "person.2") }
+                NavigationLink { AutomationSetupView() } label: { Label("אוטומציית ביט", systemImage: "bolt.fill") }
                 NavigationLink { SettingsView() } label: { Label("הגדרות כלליות ואבטחה", systemImage: "gearshape") }
             }
         }
@@ -35,20 +36,12 @@ struct MoreView: View {
 struct SettingsView: View {
     @Environment(AppLock.self) private var lock
     @Environment(\.modelContext) private var context
-    @AppStorage(AppSettings.Key.defaultApplePayScope) private var defaultScopeRaw = Scope.personal.rawValue
     @AppStorage(AppSettings.Key.faceIDEnabled) private var faceID = false
     @AppStorage(AppSettings.Key.lockAfterSeconds) private var lockAfter = 0
-    @AppStorage(AppSettings.Key.drawReminderEnabled) private var drawReminder = true
-    @AppStorage(AppSettings.Key.drawDay) private var drawDay = 10
     @AppStorage(AppSettings.Key.billRemindersEnabled) private var billReminders = true
-    @AppStorage(AppSettings.Key.budgetAlertsEnabled) private var budgetAlerts = true
-    @AppStorage(AppSettings.Key.reserveMinor) private var reserveMinor = 0
-    @AppStorage(AppSettings.Key.monthlySavingsMinor) private var savingsMinor = 0
     @AppStorage(AppSettings.Key.vatRegistered) private var vatRegistered = true
     @AppStorage(AppSettings.Key.vatRateBP) private var vatRateBP = 1800
     @AppStorage(AppSettings.Key.vatPeriodMonths) private var vatPeriodMonths = 2
-    @State private var reserveText = ""
-    @State private var savingsText = ""
     @State private var notifStatus = "בודק…"
     @State private var showErase = false
     @State private var showErase2 = false
@@ -56,13 +49,6 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            Section {
-                Picker("סיווג ברירת מחדל לרכישת Apple Pay", selection: $defaultScopeRaw) {
-                    Text("הוצאה אישית").tag(Scope.personal.rawValue)
-                    Text("הוצאה עסקית").tag(Scope.business.rawValue)
-                }
-            } footer: { Text("ברירת המחדל המקורית היא 'אישית'. אפשר תמיד לשנות בכל רכישה במסך האישור.") }
-
             Section {
                 Toggle("עוסק מורשה (גובה מע״מ)", isOn: $vatRegistered)
                 if vatRegistered {
@@ -73,19 +59,6 @@ struct SettingsView: View {
                 }
             } header: { Text("מע״מ") }
               footer: { Text("השיעור בישראל הוא 18% מינואר 2025. אחוז המע״מ המוכר בכל קטגוריה (למשל רכב 2/3) נקבע במסך הקטגוריות.") }
-
-            Section("תכנון") {
-                LabeledContent("כרית ביטחון (לא לגעת)") {
-                    TextField("0", text: $reserveText).keyboardType(.decimalPad).multilineTextAlignment(.leading)
-                        .onSubmit(saveNumbers)
-                }
-                LabeledContent("יעד חיסכון חודשי") {
-                    TextField("0", text: $savingsText).keyboardType(.decimalPad).multilineTextAlignment(.leading)
-                        .onSubmit(saveNumbers)
-                }
-                Button("שמירת סכומים", action: saveNumbers)
-                Text("שני הסכומים מופחתים מ'סכום פנוי לשימוש' במסך הבית.").font(.caption).foregroundStyle(.secondary)
-            }
 
             Section("אבטחה") {
                 Toggle("נעילה עם \(AppLock.biometryName)", isOn: Binding(get: { faceID }, set: { on in
@@ -98,7 +71,7 @@ struct SettingsView: View {
                     }
                 }
                 if let e = lock.lastError { Text(e).font(.caption).foregroundStyle(Theme.expense) }
-                Text("הנתונים נשמרים רק במכשיר, במאגר SwiftData בתוך תיקיית האפליקציה, ומוגנים בהצפנת הקבצים המובנית של iOS (Data Protection) כשמוגדר קוד למכשיר. האפליקציה לא מוסיפה הצפנה משלה, לא שומרת מספרי כרטיס מלאים או סיסמאות בנק, ולא שולחת מידע לשום שרת.")
+                Text("הנתונים נשמרים במכשיר ומוגנים בהצפנת הקבצים של iOS. קבלות והוצאות נשמרות גם בחשבון ה-morning של העסק, כדי ששני השותפים יראו אותן. מפתחות morning נשמרים רק ב-Keychain של האייפון.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
@@ -109,13 +82,6 @@ struct SettingsView: View {
                 }
                 Toggle("תזכורות לפני חיובים קבועים", isOn: $billReminders)
                     .onChange(of: billReminders) { _, _ in Task { await NotificationService.rescheduleBillReminders(context: context) } }
-                Toggle("התראות תקציב", isOn: $budgetAlerts)
-                Toggle("תזכורת להעברה החודשית לעצמי", isOn: $drawReminder)
-                    .onChange(of: drawReminder) { _, _ in Task { await NotificationService.scheduleDrawReminder(context: context) } }
-                if drawReminder {
-                    Stepper("ביום \(drawDay) בחודש", value: $drawDay, in: 1...28)
-                        .onChange(of: drawDay) { _, _ in Task { await NotificationService.scheduleDrawReminder(context: context) } }
-                }
             }
 
             Section {
@@ -124,14 +90,10 @@ struct SettingsView: View {
             } footer: { Text("מומלץ ליצור גיבוי לפני מחיקה.") }
         }
         .navigationTitle("הגדרות")
-        .onAppear {
-            reserveText = reserveMinor == 0 ? "" : MoneyFormat.editString(Money(minorUnits: Int64(reserveMinor)))
-            savingsText = savingsMinor == 0 ? "" : MoneyFormat.editString(Money(minorUnits: Int64(savingsMinor)))
-        }
         .task { await refreshStatus() }
         .confirmationDialog("למחוק את כל הנתונים?", isPresented: $showErase, titleVisibility: .visible) {
             Button("כן, להמשיך", role: .destructive) { showErase2 = true }
-        } message: { Text("כל החשבונות, התנועות, החיובים, התקציבים והיעדים יימחקו מהמכשיר.") }
+        } message: { Text("כל הנתונים במכשיר יימחקו. מסמכים והוצאות ב-morning לא נמחקים.") }
         .alert("אישור אחרון", isPresented: $showErase2) {
             Button("מחיקה סופית", role: .destructive) {
                 do { try BackupService(context: context).eraseAll(); message = "כל הנתונים נמחקו." }
@@ -139,12 +101,6 @@ struct SettingsView: View {
             }
             Button("ביטול", role: .cancel) {}
         } message: { Text("לא ניתן לשחזר אלא מקובץ גיבוי.") }
-    }
-
-    private func saveNumbers() {
-        reserveMinor = Int(AmountParser.parse(reserveText)?.absolute.minorUnits ?? 0)
-        savingsMinor = Int(AmountParser.parse(savingsText)?.absolute.minorUnits ?? 0)
-        message = "נשמר."
     }
 
     private func refreshStatus() async {

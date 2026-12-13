@@ -18,7 +18,7 @@ struct TransactionsView: View {
 
     @State private var month = FinanceCalendar.israel.startOfMonth(.now)
     @State private var kindFilter: KindFilter = .all
-    @State private var scopeFilter: Scope?
+    @State private var scopeFilter: Scope? = .business
     @State private var search = ""
     @State private var editing: Entry?
     @State private var toDelete: Entry?
@@ -99,11 +99,6 @@ struct TransactionsView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Picker("סיווג", selection: $scopeFilter) {
-                        Text("אישי ועסקי").tag(Scope?.none)
-                        ForEach(Scope.allCases) { Text($0.label).tag(Optional($0)) }
-                    }
-                    Divider()
                     Button("הכנסה חדשה") { router.showQuickAdd = .income }
                     Button("הוצאה חדשה") { router.showQuickAdd = .expense }
                 } label: { Image(systemName: "line.3.horizontal.decrease.circle") }

@@ -1,75 +1,6 @@
 import AppIntents
-import UIKit
 import Foundation
 import SwiftData
-
-/// הפעולה שאוטומציית Wallet ב-Shortcuts מריצה אחרי תשלום Apple Pay.
-/// מקבלת את מה ש-iOS מעביר (סכום, בית עסק, כרטיס — כל אחד יכול להיות חסר) ויוצרת עסקה ממתינה לאישור.
-struct LogApplePayPurchaseIntent: AppIntent {
-    static var title: LocalizedStringResource = "רישום רכישת Apple Pay"
-    static var description = IntentDescription("יוצר הוצאה שממתינה לאישור באפליקציה. ההוצאה לא נשמרת כמאושרת עד שתאשר אותה.")
-    static var openAppWhenRun: Bool = false
-
-    @Parameter(title: "סכום", description: "Amount מתוך קלט הקיצור (טקסט כמו ₪45.90)")
-    var amount: String?
-
-    @Parameter(title: "בית עסק", description: "Merchant מתוך קלט הקיצור")
-    var merchant: String?
-
-    @Parameter(title: "כרטיס", description: "Card / Name מתוך קלט הקיצור")
-    var card: String?
-
-    /// כל קלט הקיצור כטקסט אחד — כשאי אפשר לבחור את השדות בנפרד (iOS 26). האפליקציה מחלצת ממנו סכום/בית עסק/כרטיס.
-    @Parameter(title: "פרטי עסקה", description: "קלט הקיצור כולו (Shortcut Input)")
-    var details: String?
-
-    static var parameterSummary: some ParameterSummary {
-        Summary("רשום רכישה מ-\(\.$details)") {
-            \.$amount
-            \.$merchant
-            \.$card
-        }
-    }
-
-    @MainActor
-    func perform() async throws -> some IntentResult & ProvidesDialog {
-        // אבחון: נרשם עוד לפני כל עבודה — כדי לדעת שהאפליקציה בכלל קיבלה את ההפעלה ומה הגיע
-        let d = UserDefaults.standard
-        d.set(Date.now.timeIntervalSinceReferenceDate, forKey: IntentDiagnostics.attemptKey)
-        d.set("סכום: \(amount ?? "—") · בית עסק: \(merchant ?? "—") · כרטיס: \(card ?? "—") · פרטים: \(details.map { String($0.prefix(80)) } ?? "—")",
-              forKey: IntentDiagnostics.inputKey)
-        d.removeObject(forKey: IntentDiagnostics.errorKey)
-
-        // 1. שומרים בתור (בלי לגעת במסד הנתונים — עובד גם כשהאייפון נעול)
-        let capture = CaptureQueue.Capture(id: UUID(), amountText: amount, merchant: merchant, card: card,
-                                           details: details, receivedAt: .now)
-        CaptureQueue.enqueue(capture)
-
-        // 2. התראה עם הסכום בלבד (מחושב מהטקסט, בלי מסד נתונים)
-        var amountMoney = amount.flatMap(AmountParser.parse)?.absolute
-        if amountMoney?.isPositive != true, let det = details ?? amount { amountMoney = WalletTextParser.parse(det).amount }
-        let hasAmount = amountMoney?.isPositive == true
-        await NotificationService.notifyPendingPurchase(entryID: capture.id, merchant: merchant ?? "",
-                                                        amount: hasAmount ? amountMoney : nil,
-                                                        needsDetails: !hasAmount, possibleDuplicate: false)
-
-        // 3. אם המכשיר פתוח — מעבירים מיד למסד הנתונים (אחרת זה יקרה בפתיחה הבאה / בלחיצה על ההתראה)
-        if UIApplication.shared.isProtectedDataAvailable {
-            let context = Persistence.shared.mainContext
-            CaptureQueue.importPending(context: context)
-            await NotificationService.updateBadge(context: context)
-        }
-        if hasAmount { return .result(dialog: "נרשמה רכישה ממתינה לאישור.") }
-        return .result(dialog: "נרשמה רכישה — חסר סכום, להשלמה באפליקציה.")
-    }
-}
-
-/// מפתחות אבחון לאוטומציה — מוצגים בעוד ← אוטומציות
-enum IntentDiagnostics {
-    static let attemptKey = "intentLastAttemptAt"
-    static let inputKey = "intentLastInput"
-    static let errorKey = "intentLastError"
-}
 
 /// תשלום נכנס מלקוח (ביט / פייבוקס / העברה) — מאוטומציית "הודעה" בקיצורים שמעבירה את טקסט ה-SMS.
 /// נוצרת הכנסה עסקית שממתינה לאישור; באישור משלימים לקוח ומפיקים קבלה.
@@ -118,7 +49,7 @@ struct LogIncomingPaymentIntent: AppIntent {
 /// הוספת הוצאה מהירה דרך Siri / קיצור דרך — נשמרת כמאושרת, כי המשתמש הקליד אותה בעצמו.
 struct AddExpenseIntent: AppIntent {
     static var title: LocalizedStringResource = "הוספת הוצאה"
-    static var description = IntentDescription("מוסיף הוצאה מאושרת בסכום ובתיאור שתאמר או תקליד.")
+    static var description = IntentDescription("מוסיף הוצאה עסקית מאושרת בסכום ובתיאור שתאמר או תקליד.")
     static var openAppWhenRun: Bool = false
 
     @Parameter(title: "סכום")
@@ -127,9 +58,6 @@ struct AddExpenseIntent: AppIntent {
     @Parameter(title: "תיאור")
     var title: String
 
-    @Parameter(title: "עסקית", default: false)
-    var isBusiness: Bool
-
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         guard let money = AmountParser.parse(amount)?.absolute, money.isPositive else {
@@ -137,7 +65,7 @@ struct AddExpenseIntent: AppIntent {
         }
         let context = Persistence.shared.mainContext
         let e = Entry(kind: .expense, status: .confirmed, amount: money, date: .now, title: title,
-                      scope: isBusiness ? .business : .personal, source: .siri)
+                      scope: .business, source: .siri)
         context.insert(e)
         try context.save()
         return .result(dialog: "נשמרה הוצאה של \(MoneyFormat.string(money)) — \(title).")
@@ -157,18 +85,6 @@ struct OpenPendingIntent: AppIntent {
     }
 }
 
-/// מצב כספי קצר — לשאול את Siri "כמה נשאר לי"
-struct BalanceStatusIntent: AppIntent {
-    static var title: LocalizedStringResource = "מצב כספי"
-    static var openAppWhenRun: Bool = false
-
-    @MainActor
-    func perform() async throws -> some IntentResult & ProvidesDialog {
-        let d = Ledger(context: Persistence.shared.mainContext).dashboard()
-        return .result(dialog: "יתרה נוכחית \(MoneyFormat.string(d.currentBalance)). פנוי לשימוש \(MoneyFormat.string(d.safeToSpend)). תחזית לסוף החודש \(MoneyFormat.string(d.forecastEndOfMonth)) — זו הערכה, לא יתרת בנק.")
-    }
-}
-
 struct KesefShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: AddExpenseIntent(), phrases: [
@@ -179,17 +95,9 @@ struct KesefShortcuts: AppShortcutsProvider {
             "עסקאות ממתינות ב\(.applicationName)",
             "Open pending in \(.applicationName)"
         ], shortTitle: "עסקאות ממתינות", systemImageName: "tray")
-        AppShortcut(intent: BalanceStatusIntent(), phrases: [
-            "מצב כספי ב\(.applicationName)",
-            "Money status in \(.applicationName)"
-        ], shortTitle: "מצב כספי", systemImageName: "chart.bar")
         AppShortcut(intent: LogIncomingPaymentIntent(), phrases: [
             "רשום תשלום נכנס ב\(.applicationName)",
             "Log incoming payment in \(.applicationName)"
         ], shortTitle: "רישום תשלום נכנס", systemImageName: "arrow.down.circle")
-        AppShortcut(intent: LogApplePayPurchaseIntent(), phrases: [
-            "רשום רכישה ב\(.applicationName)",
-            "Log Apple Pay purchase in \(.applicationName)"
-        ], shortTitle: "רישום רכישת Apple Pay", systemImageName: "applelogo")
     }
 }
